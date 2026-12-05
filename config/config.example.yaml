@@ -250,6 +250,9 @@ sub-urls-remote:
   - https://raw.githubusercontent.com/beck-8/sub-urls/refs/heads/main/%E5%B0%8F%E8%80%8C%E7%BE%8E.txt
 
 # 订阅地址 支持 clash/mihomo/v2ray/base64 格式的订阅链接
+# 也支持"订阅里套订阅"（聚合订阅/订阅组）：响应体是一批订阅链接时会自动逐条展开，
+# 清单支持逐行明文、base64、YAML/JSON 字符串数组，最多展开 3 层；
+# 展开出的节点按各自的子订阅链接记录来源，子订阅自身的 #备注 优先于外层备注
 # 如果用户想明确使用clash类型，那可以在支持的订阅链接结尾加上 &flag=clash.meta
 # github 链接可自己添加ghproxy使用；订阅链接支持 HTTP_PROXY HTTPS_PROXY 环境变量加速拉取
 # 如果用户想区分节点来源，可在订阅链接结尾加上 #备注 ，备注字段会自动加到节点命名结尾

@@ -29,6 +29,13 @@ type subEntry struct {
 	source string
 }
 
+// 订阅里再套订阅（聚合订阅/订阅组）时最多跟进 3 层，避免互相引用导致无限展开
+const maxNestedSubDepth = 3
+
+var errNoProxies = errors.New("订阅链接没有proxies")
+
+// GetProxies 拉取配置里的所有订阅并解析成 mihomo 节点。
+// 订阅响应若是一批订阅链接，会逐层展开后再解析节点。
 func GetProxies() ([]map[string]any, error) {
 
 	// 解析本地与远程订阅清单
@@ -63,87 +70,7 @@ func GetProxies() ([]map[string]any, error) {
 			defer wg.Done()
 			defer func() { <-concurrentLimit }() // 释放令牌
 
-			url := e.url
-			data, err := GetDateFromSubs(url)
-			if err != nil {
-				slog.Error("获取订阅链接错误跳过", "source", e.source, "url", url, "err", err)
-				return
-			}
-
-			var tag string
-			if d, err := u.Parse(url); err == nil {
-				tag = d.Fragment
-			}
-
-			var local []map[string]any
-
-			var con map[string]any
-			err = yaml.Unmarshal(data, &con)
-			if err != nil {
-				proxyList, err := convert.ConvertsV2Ray(data)
-				if err != nil {
-					slog.Error("解析proxy错误", "source", e.source, "url", url, "err", err)
-					return
-				}
-				slog.Debug("获取订阅链接", "source", e.source, "url", url, "count", len(proxyList))
-				local = make([]map[string]any, 0, len(proxyList))
-				for _, proxy := range proxyList {
-					// 只测试指定协议
-					if t, ok := proxy["type"].(string); ok {
-						if len(config.GlobalConfig.NodeType) > 0 && !lo.Contains(config.GlobalConfig.NodeType, t) {
-							continue
-						}
-					}
-
-					// 为每个节点添加订阅链接来源信息和备注
-					proxy["sub_url"] = url
-					if tag != "" {
-						proxy["sub_tag"] = tag
-					}
-					local = append(local, proxy)
-				}
-				buckets[i] = local
-				return
-			}
-
-			proxyInterface, ok := con["proxies"]
-			if !ok || proxyInterface == nil {
-				slog.Error("订阅链接没有proxies", "source", e.source, "url", url)
-				return
-			}
-
-			proxyList, ok := proxyInterface.([]any)
-			if !ok {
-				return
-			}
-			slog.Debug("获取订阅链接", "source", e.source, "url", url, "count", len(proxyList))
-			local = make([]map[string]any, 0, len(proxyList))
-			for _, proxy := range proxyList {
-				if proxyMap, ok := proxy.(map[string]any); ok {
-					if t, ok := proxyMap["type"].(string); ok {
-						// 只测试指定协议
-						if len(config.GlobalConfig.NodeType) > 0 && !lo.Contains(config.GlobalConfig.NodeType, t) {
-							continue
-						}
-						// 虽然支持mihomo支持下划线，但是这里为了规范，还是改成横杠
-						// todo: 不知道后边还有没有这类问题
-						switch t {
-						case "hysteria2", "hy2":
-							if _, ok := proxyMap["obfs_password"]; ok {
-								proxyMap["obfs-password"] = proxyMap["obfs_password"]
-								delete(proxyMap, "obfs_password")
-							}
-						}
-					}
-					// 为每个节点添加订阅链接来源信息和备注
-					proxyMap["sub_url"] = url
-					if tag != "" {
-						proxyMap["sub_tag"] = tag
-					}
-					local = append(local, proxyMap)
-				}
-			}
-			buckets[i] = local
+			buckets[i] = collectSubProxies(e, "", 0, make(map[string]struct{}))
 		}(idx, subEntry{url: utils.WarpUrl(subUrl.url), source: subUrl.source})
 	}
 
@@ -161,6 +88,180 @@ func GetProxies() ([]map[string]any, error) {
 	}
 
 	return mihomoProxies, nil
+}
+
+// collectSubProxies 拉取一个订阅并解析出节点。
+//
+// 有的机场返回的不是节点，而是一批订阅链接（聚合订阅/订阅组），这种响应
+// 会在这里展开：逐条拉取子订阅，节点按各自的子订阅链接打上 sub_url；
+// 命名用的 sub_tag 优先取子链接自己的 #备注，否则继承外层订阅的备注。
+func collectSubProxies(e subEntry, inheritedTag string, depth int, seen map[string]struct{}) []map[string]any {
+	seen[e.url] = struct{}{}
+	tag := inheritedTag
+	if t := urlFragment(e.url); t != "" {
+		tag = t
+	}
+
+	data, err := GetDateFromSubs(e.url)
+	if err != nil {
+		slog.Error("获取订阅链接错误跳过", "source", e.source, "url", e.url, "err", err)
+		return nil
+	}
+
+	if nested := parseSubUrlList(data); len(nested) > 0 {
+		return collectNestedSubProxies(e, tag, depth, seen, nested)
+	}
+
+	proxyList, err := parseSubProxies(data)
+	if err != nil {
+		if errors.Is(err, errNoProxies) {
+			slog.Error("订阅链接没有proxies", "source", e.source, "url", e.url)
+		} else {
+			slog.Error("解析proxy错误", "source", e.source, "url", e.url, "err", err)
+		}
+		return nil
+	}
+	slog.Debug("获取订阅链接", "source", e.source, "url", e.url, "count", len(proxyList))
+	return tagProxies(proxyList, e.url, tag)
+}
+
+// collectNestedSubProxies 依次拉取聚合订阅里的子订阅
+func collectNestedSubProxies(e subEntry, tag string, depth int, seen map[string]struct{}, nested []string) []map[string]any {
+	if depth >= maxNestedSubDepth {
+		slog.Warn("嵌套订阅层级过深，已跳过", "source", e.source, "url", e.url, "depth", depth, "count", len(nested))
+		return nil
+	}
+
+	var out []map[string]any
+	for _, link := range nested {
+		childURL := utils.WarpUrl(strings.TrimSpace(link))
+		if _, ok := seen[childURL]; ok {
+			continue
+		}
+		child := subEntry{url: childURL, source: e.source}
+		out = append(out, collectSubProxies(child, tag, depth+1, seen)...)
+	}
+	slog.Info("展开嵌套订阅", "source", e.source, "url", e.url, "子订阅", len(nested), "节点", len(out))
+	return out
+}
+
+// parseSubUrlList 判断订阅响应体是不是一批订阅链接，是则返回其中的链接。
+// 支持三种写法：逐行明文、base64 编码（和节点订阅一个套路）、YAML/JSON 字符串数组。
+// 只要有一行不是 http(s) 链接（例如 ss://、vmess://），就认为这是节点订阅而不是链接清单。
+func parseSubUrlList(data []byte) []string {
+	if urls, ok := subUrlListLines(data); ok {
+		return urls
+	}
+	if decoded := convert.DecodeBase64(data); !bytes.Equal(decoded, data) {
+		if urls, ok := subUrlListLines(decoded); ok {
+			return urls
+		}
+	}
+	return nil
+}
+
+func subUrlListLines(data []byte) ([]string, bool) {
+	var arr []string
+	if err := yaml.Unmarshal(data, &arr); err == nil {
+		if len(arr) == 0 {
+			return nil, false
+		}
+		for i, s := range arr {
+			s = strings.TrimSpace(s)
+			if !isSubURL(s) {
+				return nil, false
+			}
+			arr[i] = s
+		}
+		return arr, true
+	}
+
+	var urls []string
+	scanner := bufio.NewScanner(bytes.NewReader(data))
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if !isSubURL(line) {
+			return nil, false
+		}
+		urls = append(urls, line)
+	}
+	if scanner.Err() != nil || len(urls) == 0 {
+		return nil, false
+	}
+	return urls, true
+}
+
+func isSubURL(s string) bool {
+	parsed, err := u.Parse(s)
+	if err != nil {
+		return false
+	}
+	return (parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.Host != ""
+}
+
+func urlFragment(rawURL string) string {
+	if parsed, err := u.Parse(rawURL); err == nil {
+		return parsed.Fragment
+	}
+	return ""
+}
+
+// parseSubProxies 解析单个订阅的响应体：clash/mihomo 配置或 v2ray/base64 链接列表
+func parseSubProxies(data []byte) ([]map[string]any, error) {
+	var con map[string]any
+	if err := yaml.Unmarshal(data, &con); err != nil {
+		return convert.ConvertsV2Ray(data)
+	}
+
+	proxyInterface, ok := con["proxies"]
+	if !ok || proxyInterface == nil {
+		return nil, errNoProxies
+	}
+	proxyList, ok := proxyInterface.([]any)
+	if !ok {
+		return nil, errNoProxies
+	}
+
+	proxyListParsed := make([]map[string]any, 0, len(proxyList))
+	for _, proxy := range proxyList {
+		proxyMap, ok := proxy.(map[string]any)
+		if !ok {
+			continue
+		}
+		// 虽然支持mihomo支持下划线，但是这里为了规范，还是改成横杠
+		// todo: 不知道后边还有没有这类问题
+		switch proxyMap["type"] {
+		case "hysteria2", "hy2":
+			if _, ok := proxyMap["obfs_password"]; ok {
+				proxyMap["obfs-password"] = proxyMap["obfs_password"]
+				delete(proxyMap, "obfs_password")
+			}
+		}
+		proxyListParsed = append(proxyListParsed, proxyMap)
+	}
+	return proxyListParsed, nil
+}
+
+// tagProxies 过滤未启用的协议，并给每个节点标注订阅来源和备注
+func tagProxies(proxies []map[string]any, subURL, tag string) []map[string]any {
+	out := make([]map[string]any, 0, len(proxies))
+	for _, proxy := range proxies {
+		// 只测试指定协议
+		if t, ok := proxy["type"].(string); ok {
+			if len(config.GlobalConfig.NodeType) > 0 && !lo.Contains(config.GlobalConfig.NodeType, t) {
+				continue
+			}
+		}
+		proxy["sub_url"] = subURL
+		if tag != "" {
+			proxy["sub_tag"] = tag
+		}
+		out = append(out, proxy)
+	}
+	return out
 }
 
 // from 3k
