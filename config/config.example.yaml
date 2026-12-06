@@ -280,9 +280,4 @@ sub-urls:
   - https://raw.githubusercontent.com/actionsfz/v2ray/refs/heads/master/all.yaml
   - https://raw.githubusercontent.com/Pawdroid/Free-servers/refs/heads/main/sub
   - https://raw.githubusercontent.com/acymz/AutoVPN/main/data/V2.txt
-  - https://raw.githubusercontent.com/Barabama/FreeNodes/main/nodes/wenode.txt
-  - https://raw.githubusercontent.com/Barabama/FreeNodes/main/nodes/v2rayshare.txt
-  - https://raw.githubusercontent.com/Barabama/FreeNodes/main/nodes/nodefree.txt
-  - https://raw.githubusercontent.com/Barabama/FreeNodes/main/nodes/ndnode.txt
-  - https://raw.githubusercontent.com/Barabama/FreeNodes/main/nodes/clashmeta.txt
   - https://raw.githubusercontent.com/xiaoji235/airport-free/main/v2ray.txt
