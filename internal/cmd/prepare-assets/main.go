@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	nodeVersion     = "v22.23.5"
+	nodeVersion     = "v24.23.0"
 	subStoreVersion = "2.44.41"
 )
 
@@ -44,21 +44,18 @@ var subStoreAsset = buildAsset{
 
 type distribution struct {
 	target   string
-	asset    string
 	platform string
 	sha256   string
 }
 
-// Checksums are from https://nodejs.org/dist/v22.23.5/SHASUMS256.txt.
+// Checksums are from https://nodejs.org/dist/v24.23.0/SHASUMS256.txt.
 var distributions = []distribution{
-	{"linux/amd64", "linux_amd64", "linux-x64", "c54118104acc524633b5abe106bbf44a53126ec8b4e5fa105cb92b5d7de8a1a1"},
-	{"linux/arm64", "linux_arm64", "linux-arm64", "8bd3dc69eee8f3f226315a80d7d1d4faccf217a4c8fae500168ac2e38f3bdba3"},
-	{"linux/arm", "linux_armv7", "linux-armv7l", "02cd221808721481ba3edd8b51624a391b45357543b8144e6ff7aac35e1500ac"},
-	{"darwin/amd64", "darwin_amd64", "darwin-x64", "c53383238206b9ae4db23c5d8a63645e2e753bec8ab51a49cc81939aa64e9422"},
-	{"darwin/arm64", "darwin_arm64", "darwin-arm64", "e7131995759b61a0170b646010d2ad35a5d37b4cb0d471f3e8317eac6f742f3d"},
-	{"windows/amd64", "windows_amd64", "win-x64", "247e9693d316da9857e44990e5e11709f596f18112251b8026ec6eed80bdf38a"},
-	{"windows/arm64", "windows_arm64", "win-arm64", "c2eaa48231229b966bfef21554df203221862a9fc94ec2a6908aad5eaa6c0ba0"},
-	{"windows/386", "windows_i386", "win-x86", "a6f12cfaa84f16d1cfb36ccca361e155acee9e8a4e47fdc3a684cda361ad245a"},
+	{"linux/amd64", "linux-x64", "87245483164e626bcc267117435d5642609c53df37a26cc51d9545cc9956b49a"},
+	{"linux/arm64", "linux-arm64", "bf65da170e4379961830989f2ae8e56cc537797ff836568da955ea66a267a7fd"},
+	{"darwin/amd64", "darwin-x64", "fea7684ed898b204119a840a8283e7062eb61c5a185c1965996d2ebfc36ef666"},
+	{"darwin/arm64", "darwin-arm64", "fceeebf57c1f4f18aa6aa92114e60e3a55fa8a31210fffac52a2886b24a957c6"},
+	{"windows/amd64", "win-x64", "1a86b01b32f129527aaf4226c334a8f75a0d318fd021c9f05112f3b8bac08c25"},
+	{"windows/arm64", "win-arm64", "b0cb4f8d5abca68fcdca28271d3971b0619e7d395e44141b0171149b8d54e77d"},
 }
 
 func main() {
@@ -110,9 +107,7 @@ func prepareNodes(client *http.Client, target string) error {
 		}
 		switch goos {
 		case "linux", "darwin", "windows":
-			if target != "linux/386" {
-				return fmt.Errorf("unsupported Node.js build target %q", target)
-			}
+			return fmt.Errorf("unsupported Node.js build target %q", target)
 		}
 		log.Printf("%s has no embedded Node.js", target)
 	}
@@ -128,7 +123,7 @@ func (dist distribution) nodeAsset() buildAsset {
 		archiveMember = ""
 	}
 	return buildAsset{
-		filename:  "node_" + dist.asset + ".zst",
+		filename:  "node_" + strings.Replace(dist.target, "/", "_", 1) + ".zst",
 		label:     "Node.js " + nodeVersion + " for " + dist.target,
 		url:       "https://nodejs.org/dist/" + nodeVersion + "/" + remotePath,
 		sha256:    dist.sha256,

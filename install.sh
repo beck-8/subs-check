@@ -99,12 +99,6 @@ detect_arch() {
         aarch64|arm64)
             ARCH="aarch64"
             ;;
-        armv7*|armhf)
-            ARCH="armv7"
-            ;;
-        i386|i686)
-            ARCH="i386"
-            ;;
         *)
             error "不支持的架构: $arch"
             ;;

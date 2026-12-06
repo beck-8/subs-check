@@ -34,17 +34,6 @@ func assetsDir() string {
 	return filepath.Join(filepath.Dir(thisFile), "..", "assets")
 }
 
-func nodeAssetName() string {
-	arch := runtime.GOARCH
-	switch arch {
-	case "386":
-		arch = "i386"
-	case "arm":
-		arch = "armv7"
-	}
-	return fmt.Sprintf("node_%s_%s.zst", runtime.GOOS, arch)
-}
-
 const overwriteMarker = overwriteOpMarker
 
 // startTempSubStore 在临时目录里解压并启动一个 sub-store,返回它的 BaseURL。
@@ -58,7 +47,7 @@ func startTempSubStore(t *testing.T) string {
 		nodeName += ".exe"
 	}
 	ad := assetsDir()
-	nodeSrc := filepath.Join(ad, nodeAssetName())
+	nodeSrc := filepath.Join(ad, fmt.Sprintf("node_%s_%s.zst", runtime.GOOS, runtime.GOARCH))
 	if _, err := os.Stat(nodeSrc); err != nil {
 		t.Skipf("当前平台没有内嵌 node 资源 (%s),跳过集成测试", nodeSrc)
 	}
