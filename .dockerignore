@@ -8,6 +8,13 @@ Dockerfile
 .idea
 .vscode 
 test
+build/
+output/
+subs-check*
+config/config.yaml
+config/cache/
 assets/node_*.zst
 assets/node_*.zst.sha256
-assets/.prepare-node-*
+assets/sub-store.bundle.js.zst
+assets/sub-store.bundle.js.zst.sha256
+assets/.prepare-*

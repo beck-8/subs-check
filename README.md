@@ -195,13 +195,13 @@ services:
 ### 🖥️ 源码运行
 
 ```bash
-go run ./internal/cmd/prepare-node
+go run ./internal/cmd/prepare-assets
 go run . -f ./config/config.yaml
 ```
 
-首次从源码运行或执行 `go test ./...` 前，先准备当前平台的内置 Node.js。上面的命令会下载固定版本、校验 SHA-256，并复用已经校验的本地资源。`make build` 会自动执行这一步，`make prepare-node-all` 可提前准备所有发行平台的资源。
+首次从源码运行或执行 `go test ./...` 前，先准备当前平台的内置 Node.js 和 Sub-Store。上面的命令会下载固定版本、校验 SHA-256，并复用已经校验的本地资源。`make build` 会自动执行这一步，`make prepare-assets-all` 可提前准备所有发行平台的资源。
 
-维护者升级内置 Node.js 时，在 `internal/cmd/prepare-node/main.go` 更新版本和各平台对应的官方 `SHASUMS256.txt` 校验值。
+升级内置资源时，修改 `internal/cmd/prepare-assets/main.go`。升级 Node.js 需要更新 `nodeVersion` 和官方 `SHASUMS256.txt` 中对应的校验值。升级 Sub-Store 只需修改 `subStoreVersion`，构建工具会自动读取对应 GitHub Release 中 `sub-store.bundle.js` 的 SHA-256 并校验下载。
 
 ## 🔔 通知渠道配置（可选）
 <details>

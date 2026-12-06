@@ -21,8 +21,8 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: Prepare embedded Node.js
-        run: go run ./internal/cmd/prepare-node
+      - name: Prepare embedded assets
+        run: go run ./internal/cmd/prepare-assets
 
       - name: Test
         run: go test ./...

@@ -2,7 +2,7 @@ version: 2
 
 before:
   hooks:
-    - go run ./internal/cmd/prepare-node all
+    - go run ./internal/cmd/prepare-assets all
     - go mod tidy
 release:
   prerelease: auto  # 自动识别 beta、rc 作为预发布
