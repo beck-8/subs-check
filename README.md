@@ -195,8 +195,13 @@ services:
 ### 🖥️ 源码运行
 
 ```bash
+go run ./internal/cmd/prepare-node
 go run . -f ./config/config.yaml
 ```
+
+首次从源码运行或执行 `go test ./...` 前，先准备当前平台的内置 Node.js。上面的命令会下载固定版本、校验 SHA-256，并复用已经校验的本地资源。`make build` 会自动执行这一步，`make prepare-node-all` 可提前准备所有发行平台的资源。
+
+维护者升级内置 Node.js 时，在 `internal/cmd/prepare-node/main.go` 更新版本和各平台对应的官方 `SHASUMS256.txt` 校验值。
 
 ## 🔔 通知渠道配置（可选）
 <details>
