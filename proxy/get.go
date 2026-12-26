@@ -27,6 +27,8 @@ import (
 type subEntry struct {
 	url    string
 	source string
+	tag    string
+	policy *config.SubPolicy
 }
 
 func GetProxies() ([]map[string]any, error) {
@@ -64,15 +66,18 @@ func GetProxies() ([]map[string]any, error) {
 			defer func() { <-concurrentLimit }() // 释放令牌
 
 			url := e.url
-			data, err := GetDateFromSubs(url)
+			ua := e.policy.EffectiveUA(config.GlobalConfig.SubUrlsGetUA)
+			data, err := getDateFromSubsWithUA(url, ua)
 			if err != nil {
 				slog.Error("获取订阅链接错误跳过", "source", e.source, "url", url, "err", err)
 				return
 			}
 
-			var tag string
-			if d, err := u.Parse(url); err == nil {
-				tag = d.Fragment
+			tag := e.tag
+			if tag == "" {
+				if d, err := u.Parse(url); err == nil {
+					tag = d.Fragment
+				}
 			}
 
 			var local []map[string]any
@@ -95,10 +100,13 @@ func GetProxies() ([]map[string]any, error) {
 						}
 					}
 
-					// 为每个节点添加订阅链接来源信息和备注
+					// 为每个节点添加订阅链接来源信息、备注与单条订阅策略
 					proxy["sub_url"] = url
 					if tag != "" {
 						proxy["sub_tag"] = tag
+					}
+					if e.policy != nil {
+						proxy["sub_policy"] = e.policy
 					}
 					local = append(local, proxy)
 				}
@@ -135,16 +143,24 @@ func GetProxies() ([]map[string]any, error) {
 							}
 						}
 					}
-					// 为每个节点添加订阅链接来源信息和备注
+					// 为每个节点添加订阅链接来源信息、备注与单条订阅策略
 					proxyMap["sub_url"] = url
 					if tag != "" {
 						proxyMap["sub_tag"] = tag
+					}
+					if e.policy != nil {
+						proxyMap["sub_policy"] = e.policy
 					}
 					local = append(local, proxyMap)
 				}
 			}
 			buckets[i] = local
-		}(idx, subEntry{url: utils.WarpUrl(subUrl.url), source: subUrl.source})
+		}(idx, subEntry{
+			url:    utils.WarpUrl(subUrl.url),
+			source: subUrl.source,
+			tag:    subUrl.tag,
+			policy: subUrl.policy,
+		})
 	}
 
 	// 等待所有工作协程完成
@@ -172,8 +188,18 @@ func resolveSubUrls() ([]subEntry, int, int) {
 
 	entries := make([]subEntry, 0, len(config.GlobalConfig.SubUrls))
 	// 本地配置
-	for _, u := range config.GlobalConfig.SubUrls {
-		entries = append(entries, subEntry{url: u, source: "本地配置"})
+	for _, item := range config.GlobalConfig.SubUrls {
+		var policy *config.SubPolicy
+		if item.SubPolicy.HasOverrides() {
+			p := item.SubPolicy
+			policy = &p
+		}
+		entries = append(entries, subEntry{
+			url:    item.URL,
+			source: "本地配置",
+			tag:    strings.TrimSpace(item.Tag),
+			policy: policy,
+		})
 	}
 
 	// 远程清单
@@ -202,7 +228,12 @@ func resolveSubUrls() ([]subEntry, int, int) {
 			continue
 		}
 		seen[s] = struct{}{}
-		out = append(out, subEntry{url: s, source: e.source})
+		out = append(out, subEntry{
+			url:    s,
+			source: e.source,
+			tag:    e.tag,
+			policy: e.policy,
+		})
 	}
 	return out, localNum, remoteNum
 }
@@ -244,6 +275,10 @@ func fetchRemoteSubUrls(listURL string) ([]string, error) {
 
 // 订阅链接中获取数据
 func GetDateFromSubs(subUrl string) ([]byte, error) {
+	return getDateFromSubsWithUA(subUrl, config.GlobalConfig.SubUrlsGetUA)
+}
+
+func getDateFromSubsWithUA(subUrl, ua string) ([]byte, error) {
 	maxRetries := config.GlobalConfig.SubUrlsReTry
 	// 重试间隔
 	retryInterval := config.GlobalConfig.SubUrlsRetryInterval
@@ -289,10 +324,13 @@ func GetDateFromSubs(subUrl string) ([]byte, error) {
 			continue
 		}
 
-		if config.GlobalConfig.SubUrlsGetUA == "random" {
+		if ua == "" {
+			ua = config.GlobalConfig.SubUrlsGetUA
+		}
+		if ua == "random" {
 			req.Header.Set("User-Agent", convert.RandUserAgent())
 		} else {
-			req.Header.Set("User-Agent", config.GlobalConfig.SubUrlsGetUA)
+			req.Header.Set("User-Agent", ua)
 		}
 
 		resp, err := client.Do(req)

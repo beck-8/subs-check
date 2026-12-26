@@ -307,3 +307,52 @@ func stringContains(s, substr string) bool {
 	}
 	return false
 }
+
+func TestRenderName_PerSubPolicyOverrides(t *testing.T) {
+	proxyutils.ResetRenameCounter()
+
+	// 1. Global rename-node:true + speed-test-url set, overridden to false on this sub
+	withConfig(t, config.Config{
+		RenameNode:   true,
+		SpeedTestUrl: "https://speed.example.com",
+		Platforms:    []string{"openai"},
+	}, func() {
+		r := Result{
+			Proxy:   map[string]any{"name": "🇯🇵 JPN 日本 01", "sub_tag": "Moo"},
+			Country: "HK",
+			Speed:   2048,
+			Openai:  &platform.OpenAIResult{Full: true, Region: "JP"},
+			Policy: &config.SubPolicy{
+				RenameNode: boolPtr(false),
+				SpeedTest:  boolPtr(false),
+			},
+		}
+		got := RenderName(r, true)
+		want := "🇯🇵 JPN 日本 01|GPT⁺-JP|Moo"
+		if got != want {
+			t.Errorf("RenderName() = %q, want %q", got, want)
+		}
+	})
+
+	// 2. Global rename-node:false + speed-test-url:"", overridden to true + custom speed URL on this sub
+	proxyutils.ResetRenameCounter()
+	withConfig(t, config.Config{
+		RenameNode:   false,
+		SpeedTestUrl: "",
+		Platforms:    []string{},
+	}, func() {
+		r := Result{
+			Proxy:   map[string]any{"name": "清远在逃白切鸡", "sub_tag": "五喵"},
+			Country: "US",
+			Speed:   3072,
+			Policy: &config.SubPolicy{
+				RenameNode:   boolPtr(true),
+				SpeedTestUrl: "https://custom.speed/file",
+			},
+		}
+		got := RenderName(r, true)
+		if !stringContains(got, "US_1|3.0MB/s|五喵") {
+			t.Errorf("RenderName() = %q, expected renamed US_1 with 3.0MB/s tag", got)
+		}
+	})
+}

@@ -40,10 +40,16 @@ func (r *networkLimitedReader) Read(p []byte) (n int, err error) {
 }
 
 // CheckSpeed downloads speedTestURL through httpClient and returns the measured
-// throughput. The URL is passed in explicitly (rather than read from
-// config.GlobalConfig) so a run captured at pipeline start stays consistent
-// even if the user edits SpeedTestUrl mid-check.
+// throughput using the global DownloadMB cap.
 func CheckSpeed(httpClient *http.Client, bucket *ratelimit.Bucket, bytesCounter *uint64, speedTestURL string) (int, int64, error) {
+	return CheckSpeedWithLimit(httpClient, bucket, bytesCounter, speedTestURL, config.GlobalConfig.DownloadMB)
+}
+
+// CheckSpeedWithLimit downloads speedTestURL through httpClient with an explicit
+// per-node downloadMB cap (0 = unlimited). The URL and downloadMB are passed in
+// explicitly so a run stays consistent with per-subscription policies and immune
+// to mid-run config edits.
+func CheckSpeedWithLimit(httpClient *http.Client, bucket *ratelimit.Bucket, bytesCounter *uint64, speedTestURL string, downloadMB int) (int, int64, error) {
 	// 注意：速度限制在网络层（statsConn）实现，大小限制在应用层基于网络字节计数器实现
 	// - 速度限制：通过 bucket 在 statsConn 中实现（网络层）
 	// - 大小限制：通过 networkLimitedReader 基于网络字节计数器实现（应用层，但限制网络流量）
@@ -78,8 +84,8 @@ func CheckSpeed(httpClient *http.Client, bucket *ratelimit.Bucket, bytesCounter 
 
 	// 计算网络层的大小限制
 	var limitSize uint64
-	if config.GlobalConfig.DownloadMB > 0 {
-		limitSize = uint64(config.GlobalConfig.DownloadMB) * 1024 * 1024
+	if downloadMB > 0 {
+		limitSize = uint64(downloadMB) * 1024 * 1024
 	} else {
 		limitSize = 0 // 不限制
 	}
