@@ -27,6 +27,7 @@ import (
 // Result 存储节点检测结果
 type Result struct {
 	Proxy      map[string]any
+	Policy     *config.SubPolicy // 可选的单条订阅级覆写策略（不序列化到输出 YAML）
 	Openai     *platform.OpenAIResult
 	Youtube    string
 	Netflix    *platform.NetflixResult
@@ -226,6 +227,14 @@ func (pc *ProxyChecker) run(proxies []map[string]any) ([]Result, error) {
 	// request to fail (no host) and silently drop nearly all results.
 	speedTestURL := config.GlobalConfig.SpeedTestUrl
 	hasSpeedTest := speedTestURL != ""
+	if !hasSpeedTest {
+		for _, p := range proxies {
+			if proxyPolicy(p).EffectiveSpeedTestURL(speedTestURL) != "" {
+				hasSpeedTest = true
+				break
+			}
+		}
+	}
 	total := len(proxies)
 
 	aliveConcurrency := effectiveConcurrency(config.GlobalConfig.Concurrent, config.GlobalConfig.Concurrent, total)
@@ -268,7 +277,7 @@ func (pc *ProxyChecker) run(proxies []map[string]any) ([]Result, error) {
 	go func() { aliveWg.Wait(); close(mediaIn) }()
 
 	// Media workers (filter runs inline on each passing item)
-	mediaWg := pc.startMediaWorkers(ctx, mediaConcurrency, mediaIn, speedIn, collectIn, hasSpeedTest, patterns)
+	mediaWg := pc.startMediaWorkers(ctx, mediaConcurrency, mediaIn, speedIn, collectIn, hasSpeedTest, speedTestURL, patterns)
 	go func() {
 		mediaWg.Wait()
 		close(speedIn)
@@ -456,6 +465,7 @@ func (pc *ProxyChecker) startMediaWorkers(
 	in <-chan mediaEntry,
 	speedOut, collectOut chan<- pipelineItem,
 	hasSpeed bool,
+	speedTestURL string,
 	patterns []*regexp.Regexp,
 ) *sync.WaitGroup {
 	var wg sync.WaitGroup
@@ -473,15 +483,16 @@ func (pc *ProxyChecker) startMediaWorkers(
 					continue
 				}
 				FilterPassed.Add(1)
-				if hasSpeed {
+				nodeSpeedURL := res.Policy.EffectiveSpeedTestURL(speedTestURL)
+				if hasSpeed && nodeSpeedURL != "" {
 					select {
 					case <-ctx.Done():
 						return
 					case speedOut <- pipelineItem{idx: entry.idx, r: *res}:
 					}
 				} else {
-					// last stage — collector always reads collectIn, so the
-					// unconditional send never blocks; guarantees every
+					// last stage for this node — collector always reads collectIn,
+					// so the unconditional send never blocks; guarantees every
 					// filter-passed item ends up in the output.
 					collectOut <- pipelineItem{idx: entry.idx, r: *res}
 				}
@@ -524,8 +535,20 @@ func (pc *ProxyChecker) startSpeedWorkers(ctx context.Context, n int, in <-chan 
 	return &wg
 }
 
+// proxyPolicy extracts the optional per-subscription policy attached to proxy.
+func proxyPolicy(proxy map[string]any) *config.SubPolicy {
+	if proxy == nil {
+		return nil
+	}
+	pol, _ := proxy["sub_policy"].(*config.SubPolicy)
+	return pol
+}
+
 // checkAlive 检测单个代理是否存活
 func (pc *ProxyChecker) checkAlive(proxy map[string]any) *aliveResult {
+	if !proxyPolicy(proxy).EffectiveAliveCheck() {
+		return &aliveResult{Proxy: proxy}
+	}
 	if os.Getenv("SUB_CHECK_SKIP") != "" {
 		return &aliveResult{Proxy: proxy}
 	}
@@ -550,6 +573,11 @@ func (pc *ProxyChecker) checkAlive(proxy map[string]any) *aliveResult {
 // speedTestURL 由调用方在流水线启动时冻结的快照,避免 config 热重载
 // 把 URL 置空后把当前这一轮的所有测速请求打穿(no host error)。
 func (pc *ProxyChecker) checkSpeed(r Result, speedTestURL string) *Result {
+	effectiveURL := r.Policy.EffectiveSpeedTestURL(speedTestURL)
+	if effectiveURL == "" {
+		r.Speed = 0
+		return &r
+	}
 	if os.Getenv("SUB_CHECK_SKIP") != "" {
 		r.Speed = 0
 		return &r
@@ -561,8 +589,10 @@ func (pc *ProxyChecker) checkSpeed(r Result, speedTestURL string) *Result {
 	}
 	defer httpClient.Close()
 
-	speed, _, err := platform.CheckSpeed(httpClient.Client, Bucket, httpClient.BytesRead, speedTestURL)
-	if err != nil || speed < config.GlobalConfig.MinSpeed {
+	downloadMB := r.Policy.EffectiveDownloadMB(config.GlobalConfig.DownloadMB)
+	minSpeed := r.Policy.EffectiveMinSpeed(config.GlobalConfig.MinSpeed)
+	speed, _, err := platform.CheckSpeedWithLimit(httpClient.Client, Bucket, httpClient.BytesRead, effectiveURL, downloadMB)
+	if err != nil || speed < minSpeed {
 		return nil
 	}
 
@@ -574,9 +604,16 @@ func (pc *ProxyChecker) checkSpeed(r Result, speedTestURL string) *Result {
 // 不会丢弃节点,不会修改 proxy["name"];检测结果写入 Result 的结构化字段。
 // Counter updates are owned by the caller (media pipeline worker).
 func (pc *ProxyChecker) checkMedia(a aliveResult) *Result {
-	res := &Result{Proxy: a.Proxy}
+	pol := proxyPolicy(a.Proxy)
+	res := &Result{Proxy: a.Proxy, Policy: pol}
 
 	if os.Getenv("SUB_CHECK_SKIP") != "" {
+		return res
+	}
+
+	doMedia := pol.EffectiveMediaCheck(config.GlobalConfig.MediaCheck)
+	doRename := pol.EffectiveRenameNode(config.GlobalConfig.RenameNode)
+	if !doMedia && !doRename {
 		return res
 	}
 
@@ -586,7 +623,7 @@ func (pc *ProxyChecker) checkMedia(a aliveResult) *Result {
 	}
 	defer httpClient.Close()
 
-	if config.GlobalConfig.MediaCheck {
+	if doMedia {
 		mediaTimeout := config.GlobalConfig.MediaCheckTimeout
 		if mediaTimeout <= 0 {
 			mediaTimeout = 10
@@ -683,7 +720,7 @@ func (pc *ProxyChecker) checkMedia(a aliveResult) *Result {
 	}
 
 	// 如果没有通过 iprisk 得到 Country，而 RenameNode 开启，则显式查一次国家
-	if res.Country == "" && config.GlobalConfig.RenameNode {
+	if res.Country == "" && doRename {
 		country, _ := proxyutils.GetProxyCountry(httpClient.Client)
 		res.Country = country
 	}
@@ -762,6 +799,7 @@ func (pc *ProxyChecker) checkSubscriptionSuccessRate(allProxies []map[string]any
 				subStats[subUrl] = stats
 			}
 			delete(result.Proxy, "sub_url")
+			delete(result.Proxy, "sub_policy")
 			// 可以保持127.0.0.1:8199/sub/all.yaml中的节点tag
 			if subTag, ok := result.Proxy["sub_tag"].(string); ok {
 				if subTag == "" {

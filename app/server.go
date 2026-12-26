@@ -325,7 +325,7 @@ func (app *App) getStatus(c *gin.Context) {
 		"phase":        check.Phase.Load(),
 		"phaseResults": phaseResults,
 		"pipeline":     pipeline,
-		"hasSpeedTest": config.GlobalConfig.SpeedTestUrl != "",
+		"hasSpeedTest": config.GlobalConfig.HasAnySpeedTest(),
 	})
 }
 

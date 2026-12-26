@@ -60,12 +60,17 @@ func (p NameParts) String() string {
 func RenderNameParts(r Result, includeSpeed bool) NameParts {
 	var p NameParts
 
+	pol := r.Policy
+	if pol == nil {
+		pol = proxyPolicy(r.Proxy)
+	}
+
 	// 1. base 名字
 	// RenameNode 是"强覆盖合约":只要开了就用 Rename(Country) 的结果覆盖原名,
 	// Country 为空时 Rename 会走 ❓Other_N 的兜底。
 	// 这样能确保上游订阅里已有的 |speed|media 尾缀不会透传进来再被叠加,
 	// 否则在 IP 查询失败(免费节点常见)的节点上会出现重复标签。
-	if config.GlobalConfig.RenameNode {
+	if pol.EffectiveRenameNode(config.GlobalConfig.RenameNode) {
 		p.Base = config.GlobalConfig.NodePrefix + proxyutils.Rename(r.Country)
 	} else if r.Proxy != nil {
 		if n, ok := r.Proxy["name"].(string); ok {
@@ -74,7 +79,7 @@ func RenderNameParts(r Result, includeSpeed bool) NameParts {
 	}
 
 	// 2. 速度标签(仅 includeSpeed 且有速度时追加,放在媒体标签之前以保持与旧版相同的展示顺序)
-	if includeSpeed && config.GlobalConfig.SpeedTestUrl != "" && r.Speed > 0 {
+	if includeSpeed && pol.EffectiveSpeedTestURL(config.GlobalConfig.SpeedTestUrl) != "" && r.Speed > 0 {
 		p.SpeedTag = formatSpeedTag(r.Speed)
 	}
 

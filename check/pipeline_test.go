@@ -141,3 +141,110 @@ func TestPipeline_NoSpeedStage(t *testing.T) {
 		}
 	})
 }
+
+func boolPtr(v bool) *bool { return &v }
+
+// TestPipeline_PerSubPolicy_SkipAliveMediaSpeed verifies that a proxy with
+// alive-check:false, media-check:false, speed-test:false bypasses all network
+// probes even without SUB_CHECK_SKIP, preserves ordering, and strips the
+// internal sub_policy key from the output proxy map.
+func TestPipeline_PerSubPolicy_SkipAliveMediaSpeed(t *testing.T) {
+	t.Setenv("SUB_CHECK_SKIP", "")
+	withConfig(t, config.Config{
+		Concurrent:      4,
+		MediaConcurrent: 4,
+		SpeedConcurrent: 4,
+		SpeedTestUrl:    "http://127.0.0.1:1/unreachable",
+		MediaCheck:      true,
+		RenameNode:      true,
+		MinSpeed:        1024,
+		Timeout:         200,
+		PrintProgress:   false,
+	}, func() {
+		proxies := []map[string]any{
+			{
+				"name":   "node-0",
+				"server": "127.0.0.1",
+				"port":   1,
+				"type":   "trojan",
+				"sub_policy": &config.SubPolicy{
+					AliveCheck: boolPtr(false),
+					MediaCheck: boolPtr(false),
+					SpeedTest:  boolPtr(false),
+					RenameNode: boolPtr(false),
+				},
+			},
+			{
+				"name":   "node-1",
+				"server": "127.0.0.1",
+				"port":   1,
+				"type":   "trojan",
+				"sub_policy": &config.SubPolicy{
+					AliveCheck: boolPtr(false),
+					MediaCheck: boolPtr(false),
+					SpeedTest:  boolPtr(false),
+					RenameNode: boolPtr(false),
+				},
+			},
+		}
+
+		pc := &ProxyChecker{results: make([]Result, 0)}
+		results, err := pc.run(proxies)
+		if err != nil {
+			t.Fatalf("run returned error: %v", err)
+		}
+		if len(results) != 2 {
+			t.Fatalf("expected 2 passthrough results, got %d", len(results))
+		}
+		if got := SpeedDone.Load(); got != 0 {
+			t.Errorf("expected SpeedDone=0 when speed-test:false, got %d", got)
+		}
+		for i, r := range results {
+			if got := idxFromProxyName(t, r); got != i {
+				t.Errorf("results[%d] idx=%d, want %d", i, got, i)
+			}
+			if r.Policy == nil {
+				t.Errorf("results[%d].Policy should be retained on Result for RenderName", i)
+			}
+			if _, leaked := r.Proxy["sub_policy"]; leaked {
+				t.Errorf("results[%d].Proxy leaked internal sub_policy key", i)
+			}
+		}
+	})
+}
+
+// TestPipeline_PerSubPolicy_MixedSpeedRouting verifies that in a single run
+// where some nodes skip speed test and others run it, ordering is preserved
+// and only speed-enabled nodes increment SpeedDone.
+func TestPipeline_PerSubPolicy_MixedSpeedRouting(t *testing.T) {
+	t.Setenv("SUB_CHECK_SKIP", "1")
+	withConfig(t, config.Config{
+		Concurrent:      10,
+		MediaConcurrent: 10,
+		SpeedConcurrent: 10,
+		SpeedTestUrl:    "http://example.invalid/dl",
+		Timeout:         1000,
+		PrintProgress:   false,
+	}, func() {
+		proxies := makePipelineProxies(20)
+		for i := 0; i < 20; i += 2 {
+			proxies[i]["sub_policy"] = &config.SubPolicy{SpeedTest: boolPtr(false)}
+		}
+		pc := &ProxyChecker{results: make([]Result, 0)}
+		results, err := pc.run(proxies)
+		if err != nil {
+			t.Fatalf("run returned error: %v", err)
+		}
+		if len(results) != 20 {
+			t.Fatalf("expected 20 results, got %d", len(results))
+		}
+		if got := SpeedDone.Load(); got != 10 {
+			t.Errorf("expected SpeedDone=10 (half skipped), got %d", got)
+		}
+		for i, r := range results {
+			if got := idxFromProxyName(t, r); got != i {
+				t.Errorf("results[%d] idx=%d, want %d (ordering broken)", i, got, i)
+			}
+		}
+	})
+}

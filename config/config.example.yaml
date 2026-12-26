@@ -264,6 +264,17 @@ sub-urls:
   # - https://raw.githubusercontent.com/example/repo/main/config/{Ymd-1}.yaml
   # - https://raw.githubusercontent.com/example/repo/main/daily/daily-{Y-m-d+1}.yaml
   # - https://example.com/sub.txt#我是备注我是备注
+  # 支持对象写法，按单条订阅覆写检测策略（未填字段自动继承全局配置，原有纯字符串写法 100% 兼容）：
+  # - url: "https://example.com/paid.yaml"
+  #   tag: "主力机场"          # 等价于末尾 #主力机场
+  #   alive-check: true        # false = 跳过测活直接保留（适合信任的自建/家宽节点）
+  #   media-check: true        # 单独开关该订阅的流媒体与 IP 风险检测
+  #   speed-test: false        # false = 跳过下载测速（省付费机场流量）
+  #   speed-test-url: ""       # 可单独指定测速地址（全局 speed-test-url 为空时也可仅对某条订阅测速）
+  #   rename-node: false       # false = 保留原始节点名（适合已有准确地区名的订阅）
+  #   min-speed: 1024          # 单独覆写最低速度门槛 (KB/s)
+  #   download-mb: 5           # 单独覆写单节点测速流量上限 (MB)
+  #   ua: "clash.meta"         # 单独覆写拉取该订阅使用的 User-Agent
   # 打开这个就可以把上次可用的节点再次测一次
   # - "http://127.0.0.1:8199/sub/all.yaml"
   - "https://raw.githubusercontent.com/firefoxmmx2/v2rayshare_subcription/main/subscription/clash_sub.yaml"
